@@ -69,9 +69,10 @@ Participant / Staff Browsers
 | [ai-service/](file:///A:/Devops%20Project/ai-service) | Python 3.13 + FastAPI baseline forecasting service (`app/`), startup validator (`forecast-entry.py`), pytest suite (`tests/`) |
 | [database/](file:///A:/Devops%20Project/database) | Prisma 7 config ([prisma7.config.ts](file:///A:/Devops%20Project/database/prisma7.config.ts)), [schema.prisma](file:///A:/Devops%20Project/database/prisma/schema.prisma), and 13 SQL migrations (`prisma/migrations/`) |
 | [docker/](file:///A:/Devops%20Project/docker) | Dockerfiles (`backend`, `frontend`, `forecast`, `postgres`, `migration`), Caddyfiles, [migrate.mjs](file:///A:/Devops%20Project/docker/migrate.mjs), Compose overlays |
+| [k8s/](file:///A:/Devops%20Project/k8s) | Kubernetes manifests (`Namespace`, `ConfigMap`, `postgres`, `api` + `forecast` pod, `frontend` pod, `Ingress`, `HPA`, `NetworkPolicy`, `eoc-migrate` `Job`) |
 | [scripts/](file:///A:/Devops%20Project/scripts) | [demo-secrets.mjs](file:///A:/Devops%20Project/scripts/demo-secrets.mjs), [backup.ps1](file:///A:/Devops%20Project/scripts/backup.ps1), [restore.ps1](file:///A:/Devops%20Project/scripts/restore.ps1), [configure-brevo.ps1](file:///A:/Devops%20Project/scripts/configure-brevo.ps1), [validate-openapi.mjs](file:///A:/Devops%20Project/scripts/validate-openapi.mjs) |
 | [tests/](file:///A:/Devops%20Project/tests) | Cross-system tests: deployment/migration, OpenAPI contracts, local forecast demo (`tests/demo/`), release harnesses (`tests/release/`), E2E fixtures |
-| [monitoring/](file:///A:/Devops%20Project/monitoring) | Telemetry, OpenTelemetry tracing, and Prometheus query guidance ([monitoring/README.md](file:///A:/Devops%20Project/monitoring/README.md)) |
+| [monitoring/](file:///A:/Devops%20Project/monitoring) | Telemetry docs ([monitoring/README.md](file:///A:/Devops%20Project/monitoring/README.md)), Prometheus config/alerts ([prometheus.yml](file:///A:/Devops%20Project/monitoring/prometheus.yml), [alerts.yml](file:///A:/Devops%20Project/monitoring/alerts.yml)), Grafana dashboard ([grafana-dashboard.json](file:///A:/Devops%20Project/monitoring/grafana-dashboard.json)), Compose overlay |
 | [docs/](file:///A:/Devops%20Project/docs) | PRD, requirements, architecture, OpenAPI JSON specs (`docs/api/SLICE_*_OPENAPI.json`), design system, security reviews, and runbooks |
 | [AGENTS.md](file:///A:/Devops%20Project/AGENTS.md) | Repository working constraints (boundaries, PRD truth, security/test synchronization) |
 | [docker-compose.yml](file:///A:/Devops%20Project/docker-compose.yml) | Single-instance local HTTPS demo stack (`postgres`, `migrate`, `api`, `forecast`, `frontend`) |
@@ -95,7 +96,7 @@ Defined in [database/prisma/schema.prisma](file:///A:/Devops%20Project/database/
 
 ### Core Models & State Machines
 - **Identity & Auth:** `User`, `VerifiedContact`, `Session`, `OtpChallenge`, `OtpRateLimitBucket`, `GuestIdentity`.
-  - No public organizer signup: accounts are created for participants via OTP or provisioned via `bootstrap.ts`; `Organizer` capability is controlled via `bootstrap.ts` / `capability.ts`.
+  - Accounts are created for participants via OTP; signed-in participants can self-enable `Organizer` capability via `POST /api/v1/auth/account/organizer` (or operators can grant/revoke via `bootstrap.ts` / `capability.ts`).
   - Sessions use HttpOnly cookies with short-lived access + 256-bit rotating renewal secrets and session-bound CSRF tokens.
 - **Events & Access:** `Event`, `Gate`, `EventRoleAssignment`, `PrivateAccessLink`.
   - **Lifecycle (`EventState`):** `DRAFT → PUBLISHED → LIVE → COMPLETED` (plus Organizer-only `CANCELLED`). Terminal states cannot reopen.
@@ -149,7 +150,7 @@ Entry point: [backend/src/server.ts](file:///A:/Devops%20Project/backend/src/ser
 ### Route Mounts
 - **Health:** `GET /health/live` (process liveness), `GET /health/ready` (database `SELECT 1`)
 - **Internal (blocked at Caddy edge):** `GET /internal/metrics` (requires `Bearer <METRICS_TOKEN>`)
-- **Auth (`/api/v1/auth`):** `/account/session`, `/account/refresh`, `/account/challenge`, `/account/verify`, `/account/profile`, `/guest/challenge`, `/guest/verify`, `/guest/self`, `/me`, `/logout`
+- **Auth (`/api/v1/auth`):** `/account/session`, `/account/refresh`, `/account/challenge`, `/account/verify`, `/account/profile`, `/account/organizer`, `/guest/challenge`, `/guest/verify`, `/guest/self`, `/me`, `/logout`
 - **Discovery (`/api/v1/discovery`):** `GET /events`, `GET /events/:eventId`, `GET /private` (`Authorization: PrivateLink <proof>`)
 - **Events & Staff (`/api/v1/events`):** CRUD, `/:eventId/gates`, `/:eventId/private-link/*`, `/:eventId/transitions`, `/:eventId/assignments`, `/:eventId/gates/:gateId/scope`, `/:eventId/operations`, `/:eventId/forecasts*`, `/:eventId/volunteer-tasks*`, `/:eventId/results`, `/:eventId/audit-events`
 - **Registrations & Scanning (`/api/v1`):** `/events/:eventId/registrations`, `/registrations/:registrationId`, `/registrations/:registrationId/cancel`, `/registrations/:registrationId/credential`, `/scan-decisions`
@@ -237,8 +238,8 @@ npm.cmd run dev:frontend
 ```
 Access at **[http://127.0.0.1:5173](http://127.0.0.1:5173)**.
 
-### Provision an Organizer Account (Controlled Admin CLI)
-Public signup only creates Participant accounts. To grant Organizer capability locally:
+### Provision an Organizer Account (Self-Serve UI or Admin CLI)
+Signed-in participants can click **Become an organizer** on the signed-in home screen (`POST /api/v1/auth/account/organizer`), or operators can grant capability directly:
 ```powershell
 $env:BOOTSTRAP_APPROVED = "yes"
 $env:BOOTSTRAP_CONTACT_TYPE = "EMAIL"
@@ -262,6 +263,9 @@ npm.cmd run test --workspace=frontend -- --maxWorkers=1 --no-file-parallelism
 ```
 - **PostgreSQL integration suites:** Set `$env:TEST_DATABASE_URL` to a disposable migrated PostgreSQL database before running backend tests (otherwise those 30 integration files skip).
 - **Python tests:** From `ai-service`, run `pytest tests -q` with `PYTHONPATH=ai-service`.
+- **Monitoring stack (optional Prometheus + Grafana):**
+  `docker compose -f docker-compose.yml -f monitoring/docker-compose.monitoring.yml up -d` (exposes Prometheus on `127.0.0.1:9090` and Grafana on `127.0.0.1:3001`).
+- **Kubernetes & GHCR:** Apply base resources with `kubectl apply -k k8s/` (after creating `eoc-secrets` from `.secrets/*`) and run `kubectl apply -f k8s/migration-job.yaml`; CI images publish via [.github/workflows/docker-publish.yml](file:///A:/Devops%20Project/.github/workflows/docker-publish.yml).
 - **Backup & isolated restore:** Use [scripts/backup.ps1](file:///A:/Devops%20Project/scripts/backup.ps1) and [scripts/restore.ps1](file:///A:/Devops%20Project/scripts/restore.ps1) (`eoc_restore_*` target only).
 
 ---
