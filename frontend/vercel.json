@@ -1,0 +1,13 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/v1/auth/account/challenge",
+      "destination": "/api/v1/auth/account/challenge"
+    },
+    {
+      "source": "/api/v1/auth/guest/challenge",
+      "destination": "/api/v1/auth/guest/challenge"
+    },
+    { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
+  ]
+}

@@ -1,0 +1,30 @@
+# Project-local tooling
+.tools/
+
+# Generated Graphify indexes, reports, visualizations, and query memory
+graphify-out/
+
+# Local dependencies and build/test output
+node_modules/
+dist/
+build/
+coverage/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Private deployment material and generated release evidence
+.secrets/
+.artifacts/
+*.dump
+*.key
+*.pem
+*.crt
+playwright-report/
+test-results/
